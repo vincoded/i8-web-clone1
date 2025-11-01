@@ -1,0 +1,441 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>Demi / i8 BLE — NUS Web Clone</title>
+<style>
+  :root{--bg:#041018;--card:#071824;--accent:#2bd1ff;--muted:#9fb0ba}
+  body{margin:0;font-family:Inter,system-ui,Segoe UI,Roboto; background:linear-gradient(180deg,var(--bg),#021018);color:#e6f7fb;padding:14px}
+  .wrap{max-width:1100px;margin:0 auto;display:grid;grid-template-columns:1fr 380px;gap:14px}
+  .card{background:var(--card);padding:14px;border-radius:12px;box-shadow:0 8px 24px rgba(0,0,0,0.6)}
+  header{grid-column:1/-1;display:flex;justify-content:space-between;align-items:center}
+  h1{margin:0;font-size:18px}
+  .controls{display:flex;gap:8px;align-items:center}
+  button{background:var(--accent);border:none;color:#03282e;padding:8px 10px;border-radius:8px;font-weight:700;cursor:pointer}
+  button.ghost{background:transparent;border:1px solid rgba(255,255,255,0.04);color:var(--accent)}
+  .status{padding:6px 10px;border-radius:8px;background:rgba(255,255,255,0.02);font-weight:700}
+  #previewCanvas{width:100%;height:120px;border-radius:8px;background:#001a22;display:block}
+  .modes{max-height:520px;overflow:auto;margin-top:10px}
+  .mode-item{display:flex;align-items:center;justify-content:space-between;padding:8px;border-radius:8px;margin-bottom:8px;background:rgba(255,255,255,0.02)}
+  .mode-name{font-weight:700}
+  .form-row{display:flex;gap:8px;align-items:center}
+  input[type=text], input[type=search]{padding:8px;border-radius:8px;border:1px solid rgba(255,255,255,0.04);background:transparent;color:#dff6ff}
+  textarea{width:100%;height:80px;background:transparent;border:1px solid rgba(255,255,255,0.04);color:#dff6ff;padding:8px;border-radius:8px}
+  .note{color:var(--muted);font-size:13px;margin-top:8px}
+  .small{padding:6px 8px;font-size:13px}
+  footer{grid-column:1/-1;color:var(--muted);font-size:13px;margin-top:8px}
+  @media(max-width:980px){.wrap{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Demi / i8 BLE — NUS Web Clone</h1>
+    <div class="controls">
+      <div class="status" id="connStatus">Disconnected</div>
+      <button id="connectBtn" class="small">Connect</button>
+      <button id="disconnectBtn" class="small ghost">Disconnect</button>
+    </div>
+  </header>
+
+  <!-- LEFT: preview + controls -->
+  <section class="card">
+    <div style="display:flex;justify-content:space-between;align-items:center">
+      <div>
+        <div style="font-size:13px;color:var(--muted)">Preview & Live control</div>
+        <div class="note">Preview simulates ~30 LEDs. Assign HEX commands to modes on the right and press <strong>Send</strong> to write to your board.</div>
+      </div>
+      <div style="min-width:220px">
+        <label style="font-size:13px;color:var(--muted)">NUS Service UUID</label>
+        <input id="serviceUUID" type="text" value="6e400010-b5a3-f393-e0a9-e50e24dcca9e" />
+        <label style="font-size:13px;color:var(--muted);margin-top:6px">RX (write) char UUID</label>
+        <input id="rxUUID" type="text" value="6e400002-b5a3-f393-e0a9-e50e24dcca9e"/>
+        <label style="font-size:13px;color:var(--muted);margin-top:6px">TX (notify) char UUID</label>
+        <input id="txUUID" type="text" value="6e400003-b5a3-f393-e0a9-e50e24dcca9e"/>
+      </div>
+    </div>
+
+    <div style="margin-top:12px">
+      <div style="display:flex;gap:8px;align-items:center">
+        <div style="flex:1">
+          <canvas id="previewCanvas" width="760" height="120"></canvas>
+        </div>
+      </div>
+
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px">
+        <div class="form-row" style="gap:12px;align-items:center">
+          <label class="note">Mode:</label>
+          <div id="currentModeLabel">—</div>
+          <label class="note">Speed</label>
+          <input id="speedRange" type="range" min="1" max="200" value="60"/>
+          <label class="note">Brightness</label>
+          <input id="brightnessRange" type="range" min="1" max="100" value="75"/>
+        </div>
+
+        <div style="display:flex;gap:8px">
+          <button id="playBtn" class="small">Play Preview</button>
+          <button id="stopBtn" class="small ghost">Stop</button>
+          <button id="sendModeBtn" class="small">Send Mode</button>
+        </div>
+      </div>
+
+      <div style="margin-top:8px">
+        <div style="display:flex;gap:8px;align-items:center">
+          <input id="manualHex" type="text" placeholder="Send HEX (e.g. 01FFAA)"/>
+          <button id="sendHexBtn" class="small">Send HEX</button>
+          <button id="clearLogBtn" class="small ghost">Clear Log</button>
+        </div>
+        <div class="note">Send raw HEX to the RX (write) characteristic. Use the <strong>Notifications</strong> log below to inspect responses.</div>
+      </div>
+
+      <div style="margin-top:8px">
+        <div style="font-weight:700">Notifications / Debug log</div>
+        <textarea id="logArea" readonly></textarea>
+      </div>
+    </div>
+  </section>
+
+  <!-- RIGHT: modes + mapping -->
+  <aside class="card">
+    <div style="display:flex;justify-content:space-between;align-items:center">
+      <div>
+        <div style="font-size:13px;color:var(--muted)">Modes (50)</div>
+        <div class="note">Click a mode → preview → assign a HEX command → press <em>Send Mode</em>.</div>
+      </div>
+      <div style="text-align:right">
+        <div style="font-weight:800" id="totalModes">50</div>
+        <div class="note">built-in</div>
+      </div>
+    </div>
+
+    <div style="margin-top:8px">
+      <input id="search" type="search" placeholder="Search mode..." />
+    </div>
+
+    <div class="modes" id="modesList"></div>
+
+    <div style="margin-top:10px">
+      <div style="font-weight:700">Selected Mode Command (HEX)</div>
+      <div style="display:flex;gap:8px;margin-top:8px">
+        <input id="modeHex" type="text" placeholder="e.g. 01 or A1B2C3" style="flex:1"/>
+        <button id="saveModeHex" class="small">Save</button>
+      </div>
+      <div class="note">Use uppercase letters for HEX. You can export/import mappings via buttons below.</div>
+
+      <div style="display:flex;gap:8px;margin-top:10px">
+        <button id="exportMap" class="small ghost">Export Mappings</button>
+        <button id="importMap" class="small">Import Mappings</button>
+        <input id="fileIn" type="file" style="display:none"/>
+      </div>
+    </div>
+
+    <div style="margin-top:10px" class="note">
+      Tip: If your original i8 app is running, capture its packets by toggling modes while watching <strong>nRF Connect</strong> or the site notifications (if original app mirrors via NUS). Then plug the HEX into each mode.
+    </div>
+  </aside>
+
+  <footer>
+    This page connects to the board using the Nordic UART Service (NUS). After you map HEX commands to modes, press Send Mode to write the mapped bytes. If you want continuous animated frames (streaming), I can add a chunked frame streamer after we confirm the board's expected packet format.
+  </footer>
+</div>
+
+<script>
+/* ====== CONFIG: default NUS UUIDs (editable in UI) ====== */
+let SERVICE_UUID = '6e400010-b5a3-f393-e0a9-e50e24dcca9e';
+let RX_UUID = '6e400002-b5a3-f393-e0a9-e50e24dcca9e'; // write to board
+let TX_UUID = '6e400003-b5a3-f393-e0a9-e50e24dcca9e'; // notify from board
+
+/* ====== STATE ====== */
+let device = null, server = null, rxChar = null, txChar = null;
+let isPlaying = false, animationHandle = null, currentMode = null;
+const LED_COUNT = 30;
+let ledColors = new Array(LED_COUNT).fill([0,0,0]);
+
+/* ====== UI ELEMENTS ====== */
+const el = id => document.getElementById(id);
+const log = msg => { el('logArea').value += msg + '\\n'; el('logArea').scrollTop = el('logArea').scrollHeight; }
+const hexToBytes = hex => {
+  if(!hex) return new Uint8Array([]);
+  hex = hex.replace(/[^0-9a-fA-F]/g,'');
+  if(hex.length % 2 === 1) hex = '0' + hex;
+  const b = new Uint8Array(hex.length/2);
+  for(let i=0;i<b.length;i++) b[i] = parseInt(hex.substr(i*2,2),16);
+  return b;
+};
+
+/* ====== Basic preview drawing (same as previous app) ====== */
+const canvas = el('previewCanvas'), ctx = canvas.getContext('2d');
+function drawPreview(){
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  const pad = 8; const usable = canvas.width - pad*2;
+  const w = usable / LED_COUNT;
+  for(let i=0;i<LED_COUNT;i++){
+    const [r,g,b] = ledColors[i];
+    ctx.fillStyle = `rgb(${r|0},${g|0},${b|0})`;
+    ctx.fillRect(pad + i*w + 2, pad, w - 4, canvas.height - pad*2);
+    ctx.globalAlpha = 0.12; ctx.fillStyle = `rgb(${r|0},${g|0},${b|0})`; ctx.fillRect(pad + i*w, pad-2, w, canvas.height - pad*2 + 4); ctx.globalAlpha = 1;
+  }
+}
+
+/* ====== Color helpers & palettes ====== */
+function hsv2rgb(h,s,v){
+  let c=v*s, x=c*(1 - Math.abs(((h/60)%2)-1)), m=v-c; let r=0,g=0,b=0;
+  if(h<60){r=c;g=x;b=0} else if(h<120){r=x;g=c;b=0} else if(h<180){r=0;g=c;b=x}
+  else if(h<240){r=0;g=x;b=c} else if(h<300){r=x;g=0;b=c} else {r=c;g=0;b=x}
+  return [Math.round((r+m)*255),Math.round((g+m)*255),Math.round((b+m)*255)];
+}
+
+/* ====== 50 Modes (names + behavior) ====== */
+const modes = [];
+(function build(){
+  let id=1;
+  function push(name,fn){ modes.push({id:id++,name,fn,hex:''}); }
+  push('Solid Red', (t,s,b)=>Array.from({length:LED_COUNT},()=>[255*b,0,0]));
+  push('Solid Blue',(t,s,b)=>Array.from({length:LED_COUNT},()=>[0,0,255*b]));
+  push('Solid White',(t,s,b)=>Array.from({length:LED_COUNT},()=>[255*b,255*b,255*b]));
+  push('Rainbow Wave',(t,s,b)=>Array.from({length:LED_COUNT},(_,i)=>{const hue=(i/LED_COUNT*360 + t/1000*30*(200/s))%360; return hsv2rgb(hue,1,b)}));
+  push('Single Chase',(t,s,b)=>{const out=Array.from({length:LED_COUNT},()=>[0,0,0]); const p=Math.floor((t/1000*(s/20))%LED_COUNT); out[p]=[255*b,255*b,255*b]; return out});
+  push('Dual Chase',(t,s,b)=>{const out=Array.from({length:LED_COUNT},()=>[0,0,0]); const p1=Math.floor((t/1000*(s/20))%LED_COUNT), p2=(LED_COUNT-p1)%LED_COUNT; out[p1]=[255*b,80*b,0]; out[p2]=[0,120*b,255*b]; return out});
+  push('Breathing White',(t,s,b)=>{const v=(Math.sin(t/1000*(s/30))+1)/2; return Array.from({length:LED_COUNT},()=>[255*b*v,255*b*v,255*b*v])});
+  push('Heartbeat',(t,s,b)=>{const v=Math.pow((Math.sin(t/400*(s/20))+1)/2,2); return Array.from({length:LED_COUNT},()=>[255*b*v,0,0])});
+  push('Police Flash',(t,s,b)=>{const phase=Math.floor((t/200*(s/40))%2); return Array.from({length:LED_COUNT},()=> phase? [255*b,0,0] : [0,0,255*b]);});
+  push('Sparkle',(t,s,b)=>{const out=Array.from({length:LED_COUNT},()=>[10*b,10*b,10*b]); const seed=Math.floor(t/(200*(200/s))); for(let k=0;k<4;k++){const p=(seed+k*7)%LED_COUNT; out[p]=[255*b,255*b,255*b];} return out});
+  push('Comet Tail',(t,s,b)=>{const out=Array.from({length:LED_COUNT},()=>[0,0,0]); const pos=((t/1000)*(s/20))%LED_COUNT; for(let i=0;i<12;i++){const p=Math.floor((pos-i+LED_COUNT)%LED_COUNT); const fac=Math.max(0,1-i/12); out[p]=[Math.round(255*b*fac),Math.round(120*b*fac),Math.round(20*b*fac)];} return out});
+  push('Color Wipe',(t,s,b)=>{const p=Math.floor((t/20*(s/10))%LED_COUNT); return Array.from({length:LED_COUNT},(_,i)=> i<=p? [100*b,200*b,255*b] : [0,0,0])});
+  push('Theater Chase',(t,s,b)=>{const out=Array.from({length:LED_COUNT},()=>[0,0,0]); const step=Math.floor((t/150*(s/20))%3); for(let i=0;i<LED_COUNT;i++) if((i+step)%3===0) out[i]=[255*b,80*b,0]; return out});
+  push('Gradient Sweep',(t,s,b)=>{const shift=(t/1000)*(s/20); return Array.from({length:LED_COUNT},(_,i)=>{const h=((i/LED_COUNT*360)+shift)%360; return hsv2rgb(h,1,b)})});
+  push('Rainbow Chase',(t,s,b)=>{const out=[]; const offset=Math.floor((t/100*(s/10))%LED_COUNT); for(let i=0;i<LED_COUNT;i++) out.push(hsv2rgb(((i+offset)%LED_COUNT)/LED_COUNT*360,1,b)); return out});
+  push('Sine Waves',(t,s,b)=>{return Array.from({length:LED_COUNT},(_,i)=>{const v=(Math.sin((i/LED_COUNT*6)+t/500*(s/20))+1)/2; return [Math.round(255*b*v),Math.round(40*b*v),Math.round(200*b*(1-v))]})});
+  push('Fire Flicker',(t,s,b)=>{return Array.from({length:LED_COUNT},(_,i)=>{const flick=Math.max(0,Math.sin(t/60+i)*Math.random()*0.5+0.5); return [Math.round(255*b*clamp(0.8+0.2*flick,0,1)),Math.round(80*b*clamp(0.5+0.5*flick,0,1)),Math.round(10*b*clamp(0.2+0.2*flick,0,1))]})});
+  push('Ocean Shimmer',(t,s,b)=>{return Array.from({length:LED_COUNT},(_,i)=>{const v=(Math.sin((i*0.3)+t/700*(s/30))+1)/2; return [Math.round(10*b*v),Math.round(120*b*v),Math.round(255*b*v)]})});
+  push('Meteor Rain',(t,s,b)=>{const out=Array.from({length:LED_COUNT},()=>[0,0,0]); const seed=Math.floor(t/150*(s/20)); for(let k=0;k<3;k++){const pos=(seed+k*11)%LED_COUNT; for(let i=0;i<7;i++){const p=(pos+i)%LED_COUNT; const fac=1-i/8; out[p]=[Math.round(255*b*fac),Math.round(150*b*fac),Math.round(80*b*fac)];}} return out});
+  push('Rapid Strobe',(t,s,b)=>{const on=Math.floor(t/(80*(200/s)))%2; return Array.from({length:LED_COUNT},()=> on? [255*b,255*b,255*b] : [0,0,0])});
+  push('Twinkle',(t,s,b)=>{const out=Array.from({length:LED_COUNT},()=>[10*b,10*b,10*b]); for(let i=0;i<6;i++){const p=(Math.floor((t/200)*(s/30))+i*5)%LED_COUNT; const v=(Math.sin((t/100+i)*0.5)+1)/2; out[p]=[Math.round(255*b*v),Math.round(200*b*v),Math.round(150*b*v)];} return out});
+  push('Spectrum Blocks',(t,s,b)=>{const out=Array.from({length:LED_COUNT},()=>[0,0,0]); const block=Math.floor((t/200*(s/20))%5); for(let i=0;i<LED_COUNT;i++){const hue=((Math.floor(i/(LED_COUNT/5))+block)*72)%360; out[i]=hsv2rgb(hue,0.9,b);} return out});
+  push('Gradient Mirror',(t,s,b)=>{const out=[]; for(let i=0;i<LED_COUNT;i++){const j=Math.min(i,LED_COUNT-1-i); const h=(j/(LED_COUNT/2)*200 + t/1000*(s/20))%360; out.push(hsv2rgb(h,1,b));} return out});
+  push('Candle Soft',(t,s,b)=>{return Array.from({length:LED_COUNT},()=>{const flick=Math.random()*0.3 + (Math.sin(t/300*(s/20))+1)/6; return [Math.round(255*b*clamp(0.9+flick,0,1)),Math.round(120*b*clamp(0.5+flick,0,1)),Math.round(50*b*clamp(0.2+flick,0,1))]})});
+  push('Cylon Scanner',(t,s,b)=>{const pos=(Math.abs(((t/100*(s/20))%(LED_COUNT*2))-LED_COUNT)); return Array.from({length:LED_COUNT},(_,i)=>{const d=Math.max(0,1-Math.abs(i-pos)/6); return [Math.round(255*b*d),0,0]})});
+  push('Pulse Color',(t,s,b)=>{const hue=(t/40*(s/20))%360; const v=(Math.sin(t/500*(s/20))+1)/2; return Array.from({length:LED_COUNT},()=>hsv2rgb(hue,1,b*v))});
+  push('Alternating Bars',(t,s,b)=>{const step=Math.floor((t/250*(s/20))%4); return Array.from({length:LED_COUNT},(_,i)=> (Math.floor(i/4)+step)%2? [255*b,140*b,0] : [0,0,0])});
+  push('Color Flow',(t,s,b)=>{const out=[]; for(let i=0;i<LED_COUNT;i++){const h=((i*20)+t/10*(s/20))%360; out.push(hsv2rgb(h,0.9,b));} return out});
+  push('Soft Waves',(t,s,b)=>{return Array.from({length:LED_COUNT},(_,i)=>{const v=(Math.sin(i*0.5 + t/700*(s/30))+1)/2; return [Math.round(120*b*v),Math.round(200*b*v),Math.round(255*b*v)]})});
+  push('Lightning',(t,s,b)=>{const out=Array.from({length:LED_COUNT},()=>[0,0,0]); if(Math.random()<0.02*(s/50)){const start=Math.floor(Math.random()*LED_COUNT); for(let i=0;i<4;i++){const p=(start+i)%LED_COUNT; out[p]=[255*b,255*b,255*b];}} return out});
+  push('Two-tone Pulse',(t,s,b)=>{const v=(Math.sin(t/400*(s/20))+1)/2; return Array.from({length:LED_COUNT},(_,i)=> i%2? [Math.round(255*b*v),0,Math.round(120*b*(1-v))] : [0,Math.round(180*b*v),Math.round(255*b*(1-v))])});
+  push('Spiral',(t,s,b)=>{return Array.from({length:LED_COUNT},(_,i)=>{const v=(Math.sin(i*0.8 + t/300*(s/20))+1)/2; return [Math.round(255*b*v), Math.round(100*b*v), Math.round(20*b*v)]})});
+  push('Fireworks',(t,s,b)=>{const out=Array.from({length:LED_COUNT},()=>[0,0,0]); if(Math.floor((t/1000*(s/100)))%3===0){const center=Math.floor(Math.random()*LED_COUNT); for(let i=0;i<6;i++){const p=(center+i)%LED_COUNT; out[p]=[255*b,Math.round(Math.random()*255*b),Math.round(Math.random()*255*b)];}} return out});
+  push('Matrix Rain',(t,s,b)=>{return Array.from({length:LED_COUNT},(_,i)=>{const v=((Math.sin((i+t/120*(s/20))*0.8)+1)/2)>0.8?1:0; return v? [0,255*b,0] : [0,10*b,0]})});
+  push('Sunrise',(t,s,b)=>{return Array.from({length:LED_COUNT},(_,i)=>{const t2=(i/LED_COUNT)+(t/100000*(s/4)); return [Math.round(255*b*clamp(t2,0,1)),Math.round(160*b*clamp(t2,0,1)),Math.round(100*b*clamp(t2,0,1))]})});
+  push('Rainbow Fade',(t,s,b)=>{const out=[]; for(let i=0;i<LED_COUNT;i++){const hue=(i*12 + Math.sin(t/700*(s/30))*60 + t/30)%360; out.push(hsv2rgb(hue,1,b));} return out});
+  push('Police Slow',(t,s,b)=>{const half=Math.floor(t/1000*(s/30))%2; return Array.from({length:LED_COUNT},(_,i)=> (i<LED_COUNT/2) ^ half ? [255*b,0,0] : [0,0,255*b])});
+  push('Rainbow Sparkle',(t,s,b)=>{const out=Array.from({length:LED_COUNT},(_,i)=> hsv2rgb((i/LED_COUNT*360),1,0.05*b)); const idx=Math.floor(t/(120*(200/s)))%LED_COUNT; out[idx]=hsv2rgb(idx/LED_COUNT*360,1,b); return out});
+  push('Fade Two Colors',(t,s,b)=>{const v=(Math.sin(t/1000*(s/20))+1)/2; const c1=[255*b,20*b,180*b], c2=[20*b,200*b,255*b]; return Array.from({length:LED_COUNT},()=> [Math.round(lerp(c1[0],c2[0],v)),Math.round(lerp(c1[1],c2[1],v)),Math.round(lerp(c1[2],c2[2],v))])});
+  push('Moving Blocks',(t,s,b)=>{const out=Array.from({length:LED_COUNT},()=>[0,0,0]); const blockLen=6; const pos=Math.floor((t/200*(s/20))%(LED_COUNT+blockLen)); for(let i=0;i<blockLen;i++){const p=(pos+i)%LED_COUNT; out[p]=[255*b,120*b,0]} return out});
+  push('Neon Flow',(t,s,b)=>{return Array.from({length:LED_COUNT},(_,i)=>{const v=(Math.sin((i*0.4)+t/400*(s/20))+1)/2; return [Math.round(60*b*v), Math.round(255*b*v), Math.round(200*b*(1-v))]})});
+  push('Soft Pulse Multi',(t,s,b)=>{return Array.from({length:LED_COUNT},(_,i)=>{const v=(Math.sin(t/500*(s/20)+(i%5))*0.5+0.5); return [Math.round(255*b*v), Math.round(150*b*v), Math.round(20*b*v)]})});
+  push('Blink Alternate',(t,s,b)=>{const p=Math.floor(t/(300*(200/s)))%2; return Array.from({length:LED_COUNT},(_,i)=> (i%2===p) ? [255*b,255*b,255*b] : [0,0,0])});
+  push('Color Blocks Fade',(t,s,b)=>{const out=[]; const block=6; for(let i=0;i<LED_COUNT;i++){const idx=Math.floor(i/block); const hue=(idx*60 + t/1000*(s/40))%360; out.push(hsv2rgb(hue,1,b));} return out});
+  push('Spiral Rainbow',(t,s,b)=>{return Array.from({length:LED_COUNT},(_,i)=> hsv2rgb((i*15 + t/50*(s/20))%360,1,b))});
+  push('Soft Color Sweep',(t,s,b)=>{const out=[]; for(let i=0;i<LED_COUNT;i++){const h=(Math.sin(i*0.3 + t/1000*(s/40))*180 + 180) %360; out.push(hsv2rgb(h,0.9,b));} return out});
+  push('Binary Pattern',(t,s,b)=>{const step=Math.floor((t/250*(s/20))%8); return Array.from({length:LED_COUNT},(_,i)=> ((i+step)%8<4) ? [255*b,255*b,255*b] : [0,0,0])});
+  push('Slow Fade Rainbow',(t,s,b)=>{return Array.from({length:LED_COUNT},(_,i)=> hsv2rgb(((i/LED_COUNT*360) + (t/4000*(s/8)))%360,1,b))});
+  push('Disco',(t,s,b)=>{if(Math.floor(t/(200*(200/s)))%2===0){} return Array.from({length:LED_COUNT},(_,i)=>{if(Math.random()<0.12) return [Math.round(Math.random()*255*b),Math.round(Math.random()*255*b),Math.round(Math.random()*255*b)]; return [30*b,30*b,30*b]})});
+  push('Custom:Wave+Chase',(t,s,b)=>{const out=Array.from({length:LED_COUNT},()=>[0,0,0]); const base=(Math.sin(t/500*(s/20))+1)/2; const chase=Math.floor((t/100*(s/20))%LED_COUNT); for(let i=0;i<LED_COUNT;i++){const v=(Math.sin(i*0.4 + t/700*(s/30))+1)/2 * base; out[i]=[Math.round(200*b*v),Math.round(100*b*v),Math.round(255*b*(1-v))]} out[chase]=[255*b,255*b,255*b]; return out});
+})();
+
+function clamp(v,a,b){return Math.max(a,Math.min(b,v))}
+function lerp(a,b,t){return a + (b-a)*t}
+
+/* ====== UI: render modes list ====== */
+function renderModes(filter=''){
+  const container = el('modesList'); container.innerHTML='';
+  const q=filter.trim().toLowerCase();
+  modes.forEach(m=>{
+    if(q && !m.name.toLowerCase().includes(q)) return;
+    const div = document.createElement('div'); div.className='mode-item';
+    div.innerHTML = `<div style="display:flex;gap:10px;align-items:center">
+      <div style="width:44px;height:36px;border-radius:8px;background:linear-gradient(90deg,#022,#034);display:flex;align-items:center;justify-content:center">${m.id}</div>
+      <div style="min-width:160px">
+        <div class="mode-name">${m.name}</div>
+        <div style="font-size:12px;color:var(--muted)">HEX: <span id="hex-${m.id}">${m.hex||'—'}</span></div>
+      </div>
+    </div>
+    <div style="display:flex;gap:6px">
+      <button class="small selectBtn" data-id="${m.id}">Select</button>
+      <button class="small ghost sendBtn" data-id="${m.id}">Send</button>
+    </div>`;
+    container.appendChild(div);
+  });
+  container.querySelectorAll('.selectBtn').forEach(b=> b.onclick = ()=> selectMode(Number(b.dataset.id)));
+  container.querySelectorAll('.sendBtn').forEach(b=> b.onclick = ()=> sendMode(Number(b.dataset.id)));
+}
+el('search').addEventListener('input', e=> renderModes(e.target.value));
+renderModes();
+
+/* ====== Mode selection & preview playback ====== */
+function selectMode(id){
+  const m = modes.find(x=>x.id===id); if(!m) return;
+  currentMode = m;
+  el('currentModeLabel').innerText = `${m.name} (#${m.id})`;
+  el('modeHex').value = m.hex || '';
+  playPreview();
+}
+
+el('playBtn').addEventListener('click', ()=> { if(!currentMode) selectMode(1); playPreview();});
+el('stopBtn').addEventListener('click', stopPreview);
+el('speedRange').addEventListener('input', ()=> {});
+el('brightnessRange').addEventListener('input', ()=> {});
+
+function playPreview(){
+  stopPreview();
+  isPlaying = true;
+  function loop(now){
+    const speed = Number(el('speedRange').value);
+    const brightness = Number(el('brightnessRange').value)/100;
+    const pixels = currentMode ? currentMode.fn(now, speed, brightness) : modes[0].fn(now, speed, brightness);
+    for(let i=0;i<LED_COUNT;i++) ledColors[i] = pixels[i] || [0,0,0];
+    drawPreview();
+    if(isPlaying) animationHandle = requestAnimationFrame(loop);
+  }
+  animationHandle = requestAnimationFrame(loop);
+}
+function stopPreview(){ isPlaying=false; if(animationHandle) cancelAnimationFrame(animationHandle); }
+
+/* ====== Save HEX mapping to selected mode ====== */
+el('saveModeHex').addEventListener('click', ()=>{
+  if(!currentMode){ alert('Select a mode first'); return; }
+  const h = el('modeHex').value.trim().replace(/[^0-9a-fA-F]/g,'').toUpperCase();
+  currentMode.hex = h;
+  el(`hex-${currentMode.id}`).innerText = h || '—';
+  renderModes(el('search').value);
+});
+
+/* ====== Export / Import mapping ====== */
+el('exportMap').addEventListener('click', ()=>{
+  const map = modes.map(m=>({id:m.id,name:m.name,hex:m.hex||''}));
+  const blob = new Blob([JSON.stringify(map,null,2)],{type:'application/json'});
+  const a = document.createElement('a'); a.href=URL.createObjectURL(blob); a.download='modes_map.json'; a.click();
+});
+el('importMap').addEventListener('click', ()=> el('fileIn').click());
+el('fileIn').addEventListener('change', (e)=> {
+  const f = e.target.files[0]; if(!f) return;
+  const r = new FileReader(); r.onload = ev=>{
+    try{
+      const arr = JSON.parse(ev.target.result);
+      arr.forEach(item=>{
+        const m = modes.find(x=>x.id === item.id || x.name === item.name);
+        if(m && item.hex) m.hex = (item.hex+'').replace(/[^0-9A-Fa-f]/g,'').toUpperCase();
+      });
+      renderModes(el('search').value);
+      alert('Imported mappings (if matching names/ids found).');
+    } catch(err){ alert('Import failed: '+err.message); }
+  }; r.readAsText(f);
+});
+
+/* ====== BLE connect / disconnect / send ====== */
+el('connectBtn').addEventListener('click', connectToDevice);
+el('disconnectBtn').addEventListener('click', ()=>{
+  if(device && device.gatt.connected) device.gatt.disconnect();
+  setDisconnected();
+});
+async function connectToDevice(){
+  try{
+    SERVICE_UUID = el('serviceUUID').value || SERVICE_UUID;
+    RX_UUID = el('rxUUID').value || RX_UUID;
+    TX_UUID = el('txUUID').value || TX_UUID;
+    const opts = {filters:[{services:[SERVICE_UUID]}], optionalServices:[SERVICE_UUID]};
+    device = await navigator.bluetooth.requestDevice(opts);
+    device.addEventListener('gattserverdisconnected', ()=> setDisconnected());
+    el('connStatus').innerText = `Connecting to ${device.name||device.id}...`;
+    server = await device.gatt.connect();
+    el('connStatus').innerText = `Connected: ${device.name||device.id}`;
+    const service = await server.getPrimaryService(SERVICE_UUID);
+    // RX (write)
+    try{ rxChar = await service.getCharacteristic(RX_UUID); } catch(e){ rxChar = null; console.warn('RX char not found', e); }
+    // TX (notify)
+    try{ txChar = await service.getCharacteristic(TX_UUID); } catch(e){ txChar = null; console.warn('TX char not found', e); }
+    if(txChar){
+      await txChar.startNotifications();
+      txChar.addEventListener('characteristicvaluechanged', e=>{
+        const v = new Uint8Array(e.target.value.buffer);
+        log('NOTIF: ' + Array.from(v).map(x=>x.toString(16).padStart(2,'0').toUpperCase()).join(' '));
+      });
+    }
+    el('connStatus').innerText += rxChar ? ' (write ready)' : ' (no write characteristic)';
+    log('Connected. You can send HEX or assign mode HEX.');
+  } catch(err){
+    console.error(err);
+    alert('Connect failed: '+err.message);
+    setDisconnected();
+  }
+}
+function setDisconnected(){ device=null; server=null; rxChar=null; txChar=null; el('connStatus').innerText='Disconnected'; log('Disconnected'); }
+
+/* helper: write in chunks (20 bytes) */
+async function writeBytes(bytes){
+  if(!rxChar) throw new Error('No RX characteristic (write). Connect first.');
+  const MTU = 20;
+  for(let i=0;i<bytes.length;i+=MTU){
+    const chunk = bytes.slice(i, i+MTU);
+    await rxChar.writeValue(chunk);
+    await new Promise(r=>setTimeout(r,30)); // small gap
+  }
+}
+
+/* Send arbitrary hex typed in UI */
+el('sendHexBtn').addEventListener('click', async ()=>{
+  const hx = el('manualHex').value.trim();
+  if(!hx){ alert('Enter HEX'); return; }
+  try{
+    const bytes = hexToBytes(hx);
+    log('WRITE: ' + Array.from(bytes).map(x=>x.toString(16).padStart(2,'0').toUpperCase()).join(' '));
+    await writeBytes(bytes);
+    log('Write OK');
+  } catch(err){ log('Write failed: '+err.message); alert('Write failed: '+err.message); }
+});
+
+/* Send mapped hex for a specific mode (by id) */
+async function sendMode(id){
+  const m = modes.find(x=>x.id===id); if(!m) return;
+  if(!m.hex){ alert('Mode has no HEX mapping. Edit the mapping field on the right.'); return; }
+  const bytes = hexToBytes(m.hex);
+  try{
+    log(`SEND MODE ${m.id} (${m.name}): ${m.hex}`);
+    await writeBytes(bytes);
+    log('Write OK');
+  } catch(err){ log('Write failed: '+err.message); alert('Write failed: '+err.message); }
+}
+/* Bound send for currently selected mode via Send Mode button */
+el('sendModeBtn').addEventListener('click', async ()=> {
+  if(!currentMode) return alert('Select a mode first.');
+  await sendMode(currentMode.id);
+});
+
+/* ====== convenience: send when clicking "Send" in list ====== */
+function sendModeButton(id){ sendMode(id); }
+
+/* ====== expose discover() to console: list services/characteristics ====== */
+window.discover = async function(){
+  if(!server) return log('No server');
+  const svcs = await server.getPrimaryServices();
+  for(const s of svcs){
+    log('Service: ' + s.uuid);
+    const chars = await s.getCharacteristics();
+    for(const c of chars) log('  Char: ' + c.uuid + ' props: ' + JSON.stringify(c.properties));
+  }
+};
+
+/* ====== initial select first mode & auto-play preview ====== */
+selectMode(1);
+playPreview();
+
+/* ====== helper: update displayed HEX tags after any change ====== */
+const updateHexDisplays = ()=> modes.forEach(m=> { const elh = document.getElementById('hex-'+m.id); if(elh) elh.innerText = m.hex || '—'; });
+setInterval(updateHexDisplays,1000);
+
+/* ====== quick log clear ====== */
+el('clearLogBtn').addEventListener('click', ()=> el('logArea').value = '');
+
+</script>
+</body>
+</html>
